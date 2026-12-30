@@ -150,11 +150,25 @@ class Push {
 		return $this->deferPayloads;
 	}
 
+	/**
+	 * Collect all pushes until flushPayloads() is called
+	 *
+	 * Does nothing when pushes are already deferred or are being flushed.
+	 */
 	public function deferPayloads(): void {
+		if ($this->deferPayloads) {
+			return;
+		}
+
 		$this->deferPreparing = true;
 		$this->deferPayloads = true;
 	}
 
+	/**
+	 * Send all collected pushes
+	 *
+	 * A push that can not be prepared is logged and dropped.
+	 */
 	public function flushPayloads(): void {
 		$this->deferPreparing = false;
 
@@ -180,14 +194,14 @@ class Push {
 
 		if (!empty($this->notificationsToPush)) {
 			foreach ($this->notificationsToPush as $id => $notification) {
-				$this->pushToDevice($id, $notification);
+				$this->logFailure(fn () => $this->pushToDevice($id, $notification));
 			}
 			$this->notificationsToPush = [];
 		}
 
 		if (!empty($this->deleteAllsToPush)) {
 			foreach ($this->deleteAllsToPush as $userId => $bool) {
-				$this->pushDeleteToDevice((string)$userId, null);
+				$this->logFailure(fn () => $this->pushDeleteToDevice((string)$userId, null));
 			}
 			$this->deleteAllsToPush = [];
 		}
@@ -195,7 +209,7 @@ class Push {
 		if (!empty($this->deletesToPush)) {
 			foreach ($this->deletesToPush as $userId => $data) {
 				foreach ($data as $app => $notificationIds) {
-					$this->pushDeleteToDevice((string)$userId, $notificationIds, $app);
+					$this->logFailure(fn () => $this->pushDeleteToDevice((string)$userId, $notificationIds, $app));
 				}
 			}
 			$this->deletesToPush = [];
@@ -204,6 +218,17 @@ class Push {
 		$this->deferPayloads = false;
 		$this->wpClient->flush(fn ($r) => $this->webPushCallback($r));
 		$this->sendNotificationsToProxies();
+	}
+
+	/**
+	 * @param \Closure(): void $push
+	 */
+	protected function logFailure(\Closure $push): void {
+		try {
+			$push();
+		} catch (\Throwable $e) {
+			$this->log->error('Error while preparing push notification: ' . $e->getMessage(), ['exception' => $e]);
+		}
 	}
 
 	/**
